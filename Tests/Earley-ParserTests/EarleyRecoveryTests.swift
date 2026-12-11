@@ -1,3 +1,4 @@
+import Foundation
 import Earley_Parser
 import Grammar
 import Parser
@@ -18,6 +19,7 @@ struct EarleyRecoveryTests {
 
         #expect(result.status == .accepted)
         #expect(result.recoveryEdits.isEmpty)
+        #expect(result.sourceMap?.tokens.map(\.originalTokenIndex) == [0, 1, 2, 3, 4])
         #expect(result.parseResult?.isSuccessful == true)
     }
 
@@ -34,6 +36,15 @@ struct EarleyRecoveryTests {
         #expect(result.diagnostics.map(\.reason) == [.missingToken, .missingToken])
         #expect(result.parseResult?.isSuccessful == true)
         #expect(result.parseResult?.sppfGraph != nil)
+        let map = try #require(result.sourceMap)
+        #expect(map.tokens.map(\.originalTokenIndex) == [0, 1, nil, 2, nil])
+        #expect(map.tokens[2].range.length == 0)
+        #expect(map.tokens[4].range.location == "begin name end".utf16.count)
+        let snapshot = try result.parseResult?.sppfGraph?.portableSnapshot()
+        let forest = try #require(snapshot)
+        for node in forest.nodes {
+            #expect(map.sourceRange(leftExtent: node.leftExtent, rightExtent: node.rightExtent) != nil)
+        }
     }
 
     @Test("Budget exhaustion rejects and remains finite")
@@ -46,7 +57,25 @@ struct EarleyRecoveryTests {
 
         #expect(result.status == .rejected)
         #expect(result.reachedSearchLimit)
+        #expect(result.sourceMap == nil)
         #expect(result.exploredStates == 3)
+    }
+
+    @Test("Deletion and insertion share original-source diagnostic coordinates")
+    func mixedRepairsMapSurvivingTokens() throws {
+        let source = "begin name + end ."
+        let result = try EarleyParser(grammar: grammar).parseRecovering(source,
+            insertionCandidates: [";"],
+            policy: .init(maximumEditCost: 2, maximumExploredStates: 500))
+        #expect(result.status == .recovered)
+        let map = try #require(result.sourceMap)
+        #expect(map.tokens.map(\.originalTokenIndex) == [0, 1, nil, 3, 4])
+        #expect(map.editRanges.count == result.diagnostics.count)
+        for (range, diagnostic) in zip(map.editRanges, result.diagnostics) {
+            let original = NSRange(try #require(diagnostic.range), in: source)
+            #expect(range.location == original.location)
+            #expect(range.length == original.length)
+        }
     }
 
     @Test("Recovery resumes the retained minimum-edit search")
@@ -65,5 +94,15 @@ struct EarleyRecoveryTests {
         #expect(resumed.status == .recovered)
         #expect(resumed.quality.editCost == 2)
         #expect(resumed.quality.resumedStates == 3)
+        // A retained search caches terminal edits, not document positions.
+        // Reusing it for relocated source must rebuild source mapping evidence.
+        let relocatedSource = "  begin   name    end  "
+        let relocated = try EarleyParser(grammar: grammar).parseRecovering(
+            relocatedSource, insertionCandidates: [";", "."],
+            policy: .init(maximumEditCost: 2, maximumExploredStates: 100),
+            searchSession: session)
+        #expect(relocated.status == .recovered)
+        #expect(relocated.sourceMap?.tokens.first?.range.location == 2)
+        #expect(relocated.sourceMap?.tokens.last?.range.location == relocatedSource.utf16.count)
     }
 }

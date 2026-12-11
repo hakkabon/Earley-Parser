@@ -283,3 +283,14 @@ The test suite covers:
 ## License
 
 MIT License — see [LICENSE](LICENSE) for details.  
+
+### Recovery source mapping
+
+`EarleyRecoveryResult.sourceMap` accompanies accepted and recovered forests.
+Its repaired-token entries identify surviving original tokens or mark inserted
+tokens with a nil identity and zero-width source anchor. Forest extents can be
+mapped to original UTF-16 source envelopes or surviving original token-index
+envelopes. The shared `Parser.ParseRecoverySourceMap` replays the edit script;
+Earley uses that same evidence for retry token ranges and diagnostics. Rejected
+results carry no mapping. A resumed repair search rebuilds the map for the
+current source rather than retaining old character positions.

@@ -1,5 +1,6 @@
 import Foundation
 import Grammar
+import struct IncrementalParsing.SourceRange
 import Lexer
 import Parser
 
@@ -12,6 +13,9 @@ public struct EarleyRecoveryResult {
     public let exploredStates: Int
     public let reachedSearchLimit: Bool
     public let quality: GeneralizedRepairQuality
+    /// Maps this result's forest token extents to original source. Nil for a
+    /// rejection (or a manually constructed result without mapping evidence).
+    public let sourceMap: ParseRecoverySourceMap?
 
     public init(
         status: ParseStatus,
@@ -20,8 +24,10 @@ public struct EarleyRecoveryResult {
         recoveryEdits: [RecoveryEdit],
         exploredStates: Int,
         reachedSearchLimit: Bool,
-        quality: GeneralizedRepairQuality? = nil
+        quality: GeneralizedRepairQuality? = nil,
+        sourceMap: ParseRecoverySourceMap? = nil
     ) {
+        self.sourceMap = sourceMap
         self.status = status
         self.parseResult = parseResult
         self.diagnostics = diagnostics
@@ -80,11 +86,17 @@ public extension EarleyParser {
     ) throws -> EarleyRecoveryResult {
         let entries = try stream.terminals()
         let original = entries.map(\.terminal)
+        let originalRanges = entries.map { entry in
+            let range = NSRange(entry.range, in: stream.source)
+            return IncrementalParsing.SourceRange(location: range.location, length: range.length)
+        }
 
         if let accepted = try? parse(stream: stream), accepted.isSuccessful {
             return .init(
                 status: .accepted, parseResult: accepted, diagnostics: [],
-                recoveryEdits: [], exploredStates: 1, reachedSearchLimit: false
+                recoveryEdits: [], exploredStates: 1, reachedSearchLimit: false,
+                sourceMap: try .init(originalTokenRanges: originalRanges,
+                                     endOfInputOffset: stream.source.utf16.count)
             )
         }
 
@@ -105,7 +117,7 @@ public extension EarleyParser {
             original, insertionCandidates: candidates, policy: policy,
             recognizes: recognize)
 
-        guard repair.repairedInput != nil else {
+        guard let repairedInput = repair.repairedInput else {
             let diagnostic = ParseDiagnostic(
                 reason: .noViableAlternative,
                 message: repair.reachedSearchLimit
@@ -121,38 +133,30 @@ public extension EarleyParser {
             )
         }
 
-        var repairedEntries = entries
-        var diagnostics: [ParseDiagnostic] = []
-        var portableEdits: [RecoveryEdit] = []
-        for edit in repair.edits {
+        let portableEdits = repair.edits.map(\.parserRecoveryEdit)
+        let sourceMap = try ParseRecoverySourceMap(originalTokenRanges: originalRanges,
+            endOfInputOffset: stream.source.utf16.count, edits: portableEdits)
+        // The shared map replays evolving indices once. Use the same evidence
+        // for forest token ranges and diagnostics; there is no second recovery
+        // coordinate convention hidden in this engine.
+        let repairedEntries = zip(repairedInput, sourceMap.tokens).map { terminal, token in
+            let lower = String.Index(utf16Offset: token.range.location, in: stream.source)
+            let upper = String.Index(utf16Offset: token.range.upperBound, in: stream.source)
+            return (terminal: terminal, range: lower..<upper)
+        }
+        let diagnostics = zip(repair.edits, sourceMap.editRanges).map { edit, range in
+            let lower = String.Index(utf16Offset: range.location, in: stream.source)
+            let upper = String.Index(utf16Offset: range.upperBound, in: stream.source)
             switch edit {
             case .insert(let terminal, let position):
-                let boundary = position < repairedEntries.count
-                    ? repairedEntries[position].range.lowerBound
-                    : stream.source.endIndex
-                repairedEntries.insert((terminal, boundary..<boundary), at: position)
-                diagnostics.append(ParseDiagnostic(
-                    severity: .warning,
-                    reason: .missingToken,
-                    message: "Inserted missing \(terminal.description).",
-                    range: boundary..<boundary,
-                    expected: [terminal],
-                    tokenIndex: position,
-                    source: stream.source
-                ))
+                return ParseDiagnostic(severity: .warning, reason: .missingToken,
+                    message: "Inserted missing \(terminal.description).", range: lower..<upper,
+                    expected: [terminal], tokenIndex: position, source: stream.source)
             case .delete(let terminal, let position):
-                let removed = repairedEntries.remove(at: position)
-                diagnostics.append(ParseDiagnostic(
-                    severity: .warning,
-                    reason: .extraToken,
-                    message: "Deleted unexpected \(terminal.description).",
-                    range: removed.range,
-                    found: terminal,
-                    tokenIndex: position,
-                    source: stream.source
-                ))
+                return ParseDiagnostic(severity: .warning, reason: .extraToken,
+                    message: "Deleted unexpected \(terminal.description).", range: lower..<upper,
+                    found: terminal, tokenIndex: position, source: stream.source)
             }
-            portableEdits.append(edit.parserRecoveryEdit)
         }
 
         let recoveredStream = RecoveryTokenStream(source: stream.source, entries: repairedEntries)
@@ -160,7 +164,7 @@ public extension EarleyParser {
         return .init(
             status: .recovered, parseResult: recovered, diagnostics: diagnostics,
             recoveryEdits: portableEdits, exploredStates: repair.exploredStates,
-            reachedSearchLimit: false, quality: repair.quality
+            reachedSearchLimit: false, quality: repair.quality, sourceMap: sourceMap
         )
     }
 }
