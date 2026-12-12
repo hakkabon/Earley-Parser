@@ -38,28 +38,23 @@ extension EarleyParser {
     ///   2. While G has an extendable leaf node w = (μ, i, j):
     ///      - If μ is a non-terminal X: expand using all (X ::= γ, i, k, j) ∈ ϒ.
     ///      - If μ is an intermediate label X ::= α·δ: expand using BSR entries for α.
-    func extractSPPF(tokenCount: Int, bsr: Set<BSR<NodeLabel>>) -> SPPFGraph<NodeLabel> {
+    func extractSPPF(tokenCount: Int, bsr: Set<BSR<NodeLabel>>,
+                     completedRules: Set<String>? = nil) -> SPPFGraph<NodeLabel> {
         let graph = SPPFGraph<NodeLabel>()
-        let startSymbol = grammar.start.name
-        let n = tokenCount
-
-        // Look for completed start productions spanning the full input.
-        let startBSRs = bsr.filter { entry in
-            entry.label.isCompleted
-                && entry.label.goal.name == startSymbol
-                && entry.leftExtent == 0
-                && entry.rightExtent == n
+        // Ordinary parses have one complete start root. Partial tooling views
+        // select completed rule islands from the same BSR, without pretending
+        // an unfinished parent production completed or choosing a derivation.
+        let roots = bsr.filter { entry in
+            guard entry.label.isCompleted else { return false }
+            if let completedRules { return completedRules.contains(entry.label.goal.name) }
+            return entry.label.goal.name == grammar.start.name
+                && entry.leftExtent == 0 && entry.rightExtent == tokenCount
         }
-
-        guard !startBSRs.isEmpty else {
-            Logger.sppf.trace("extractSPPF: no completed start BSR entries found")
-            return graph
+        for entry in roots {
+            graph.add(.symbol(label: entry.label.goal.name,
+                              leftExtent: entry.leftExtent, rightExtent: entry.rightExtent))
         }
-
-        // Create the root symbol node (S, 0, n).
-        let rootNode = SPPFNode<NodeLabel>.symbol(label: startSymbol, leftExtent: 0, rightExtent: n)
-        graph.add(rootNode)
-        Logger.sppf.trace("root node: (\(startSymbol), 0, \(n))")
+        guard !roots.isEmpty else { return graph }
 
         // Iteratively expand extendable nodes until none remain.
         // An extendable node is a symbol or intermediate node with no children yet.

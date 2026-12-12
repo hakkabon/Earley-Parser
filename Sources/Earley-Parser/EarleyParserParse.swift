@@ -44,6 +44,25 @@ extension EarleyParser: GeneralizedParser {
     /// - Throws: A `SyntaxError` if the input is not in the recognised language,
     ///   or whatever error `stream.terminal(at:)` throws for a lexical failure.
     public func parse<S: TokenStream>(stream: S) throws -> ParseResult<NodeLabel> {
+        try recognize(stream: stream, stopAtError: false)
+    }
+
+    public func availableSyntax(_ source: String, rules: Set<String>) throws -> ParseForestSnapshot {
+        try availableSyntax(stream: TokenizerStream(source: source, symbols: Set(symbols), keywords: []), rules: rules)
+    }
+
+    /// Completed grammar fragments recognized before the first syntax error or
+    /// EOF. This does not accept or repair the document. Editors can retain
+    /// declarations from real syntax while an enclosing construct is unfinished.
+    /// Only requested rule roots are materialized; the native recognizer and
+    /// SPPF extractor are shared with ordinary parsing.
+    public func availableSyntax<S: TokenStream>(stream: S, rules: Set<String>) throws -> ParseForestSnapshot {
+        let prefix = try recognize(stream: stream, stopAtError: true)
+        return try extractSPPF(tokenCount: stream.count, bsr: prefix.bsr,
+                               completedRules: rules).portableSnapshot()
+    }
+
+    private func recognize<S: TokenStream>(stream: S, stopAtError: Bool) throws -> ParseResult<NodeLabel> {
 
         let nonTerminalProductions = Dictionary(grouping: grammar.productions, by: {$0.goal})
 
@@ -82,6 +101,7 @@ extension EarleyParser: GeneralizedParser {
 
             // Report a syntax error if no new Earley items could be found.
             guard !newItemSet.isEmpty else {
+                if stopAtError { break }
                 throw errorHandling(lastState: lastState, productions: nonTerminalProductions, input: stream.source, index: currentIndex)
             }
 
@@ -110,7 +130,7 @@ extension EarleyParser: GeneralizedParser {
 
         // Check success: the final state must contain a completed item for a production
         // whose goal matches the start symbol spanning the entire input (startTokenIndex == 0).
-        let isSuccessful = stateCollection[tokenRanges.count].contains { item in
+        let isSuccessful = tokenRanges.count == stream.count && stateCollection[tokenRanges.count].contains { item in
             item.production.goal == grammar.start &&
             item.isCompleted &&
             item.startTokenIndex == 0

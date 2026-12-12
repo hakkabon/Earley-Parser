@@ -294,3 +294,18 @@ envelopes. The shared `Parser.ParseRecoverySourceMap` replays the edit script;
 Earley uses that same evidence for retry token ranges and diagnostics. Rejected
 results carry no mapping. A resumed repair search rebuilds the map for the
 current source rather than retaining old character positions.
+
+### Completed syntax for unfinished documents
+
+`availableSyntax(stream:rules:)` (and its string convenience) returns a portable
+forest rooted at selected completed grammar rules before the first syntax error
+or EOF. It shares the native recognizer and SPPF expansion with `parse`; it does
+not skip unexpected tokens, insert repairs or accept an incomplete document.
+Extents refer to the supplied stream's token indices. Clients use ordinary
+source mapping if that stream was repaired.
+
+A prefix can contain shorter completed optional alternatives. Semantic clients
+must retain that uncertainty and use enclosing grammar evidence before treating
+a scope/signature as closed. Roots do not manufacture unfinished parents. This
+API lets language projections retain real names from completed introductions and
+parameters without a language-owned token recognizer or stale-tree fallback.
