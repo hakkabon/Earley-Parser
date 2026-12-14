@@ -16,6 +16,9 @@ public struct EarleyRecoveryResult {
     /// Maps this result's forest token extents to original source. Nil for a
     /// rejection (or a manually constructed result without mapping evidence).
     public let sourceMap: ParseRecoverySourceMap?
+    /// Native chart columns reused across candidates in this recovery call.
+    /// This is search-local reuse, not reuse across document revisions.
+    public let reusedRecognitionColumns: Int
 
     public init(
         status: ParseStatus,
@@ -25,8 +28,10 @@ public struct EarleyRecoveryResult {
         exploredStates: Int,
         reachedSearchLimit: Bool,
         quality: GeneralizedRepairQuality? = nil,
-        sourceMap: ParseRecoverySourceMap? = nil
+        sourceMap: ParseRecoverySourceMap? = nil,
+        reusedRecognitionColumns: Int = 0
     ) {
+        self.reusedRecognitionColumns = reusedRecognitionColumns
         self.sourceMap = sourceMap
         self.status = status
         self.parseResult = parseResult
@@ -103,12 +108,28 @@ public extension EarleyParser {
         let candidates = insertionCandidates ?? grammar.terminals
             .filter { !$0.isEmpty }
             .sorted { $0.description < $1.description }
+        let prefix = try prefixRecognition(after: stream)
+        let productions = Dictionary(grouping: grammar.productions, by: \.goal)
+        var reusedColumns = 0
         let recognize: ([Terminal]) -> Bool = { terminals in
-            let retry = RecoveryTokenStream(
-                source: stream.source,
-                entries: terminals.map { ($0, stream.source.endIndex..<stream.source.endIndex) }
-            )
-            return (try? parse(stream: retry).isSuccessful) == true
+            // Reuse only the original chart's exactly matching valid prefix.
+            // Every candidate gets its own suffix; no repaired state leaks into
+            // the next candidate. These are the same native scanner/closure
+            // operations as ordinary parsing, without forest extraction.
+            let common = zip(original, terminals).prefix { $0 == $1 }.count
+            let reusable = min(common, prefix.consumed)
+            var states = Array(prefix.states.prefix(reusable + 1))
+            reusedColumns += states.count
+            for index in reusable..<terminals.count {
+                let (scanned, _) = scan(state: states.last!, token: terminals[index], currentIndex: index)
+                guard !scanned.isEmpty else { return false }
+                let (state, _) = processState(productions: productions, allStates: states,
+                    knownItems: scanned, newItems: scanned, currentIndex: index + 1)
+                states.append(state)
+            }
+            return states.last!.contains {
+                $0.production.goal == grammar.start && $0.isCompleted && $0.startTokenIndex == 0
+            }
         }
         let repair = searchSession.map {
             $0.recover(original, insertionCandidates: candidates,
@@ -118,18 +139,23 @@ public extension EarleyParser {
             recognizes: recognize)
 
         guard let repairedInput = repair.repairedInput else {
+            let failure = prefix.consumed
+            let atEnd = failure == entries.count
+            let failureRange = atEnd ? stream.source.endIndex..<stream.source.endIndex : entries[failure].range
             let diagnostic = ParseDiagnostic(
-                reason: .noViableAlternative,
-                message: repair.reachedSearchLimit
-                    ? "Generalized recovery exhausted its search budget."
-                    : "No repair was found within the configured edit cost.",
-                tokenIndex: original.count,
+                reason: atEnd ? .prematureEndOfInput : .unexpectedToken,
+                message: (atEnd ? "Unexpected end of input." : "Unexpected token.") + (repair.reachedSearchLimit
+                    ? " Recovery reached its search limit; no safe repair is available."
+                    : " No repair was found within the configured edit cost."),
+                range: failureRange, expected: Array(prefix.expected),
+                found: atEnd ? nil : original[failure], tokenIndex: failure,
                 source: stream.source
             )
             return .init(
                 status: .rejected, parseResult: nil, diagnostics: [diagnostic],
                 recoveryEdits: [], exploredStates: repair.exploredStates,
-                reachedSearchLimit: repair.reachedSearchLimit
+                reachedSearchLimit: repair.reachedSearchLimit,
+                reusedRecognitionColumns: reusedColumns
             )
         }
 
@@ -164,7 +190,8 @@ public extension EarleyParser {
         return .init(
             status: .recovered, parseResult: recovered, diagnostics: diagnostics,
             recoveryEdits: portableEdits, exploredStates: repair.exploredStates,
-            reachedSearchLimit: false, quality: repair.quality, sourceMap: sourceMap
+            reachedSearchLimit: false, quality: repair.quality, sourceMap: sourceMap,
+            reusedRecognitionColumns: reusedColumns
         )
     }
 }

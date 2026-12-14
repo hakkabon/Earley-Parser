@@ -61,6 +61,35 @@ struct EarleyRecoveryTests {
         #expect(result.exploredStates == 3)
     }
 
+    @Test func unrepairedErrorUsesTheFirstFailingTokenAndNativeExpectations() throws {
+        let source = "begin name + end ."
+        let result = try EarleyParser(grammar: grammar).parseRecovering(source,
+            insertionCandidates: [";"], policy: .init(maximumEditCost: 0))
+        let issue = try #require(result.diagnostics.first)
+        #expect(issue.reason == .unexpectedToken)
+        #expect(NSRange(try #require(issue.range), in: source) == (source as NSString).range(of: "+"))
+        #expect(issue.expected == [Terminal(string: ";")])
+        #expect(issue.found == Terminal(string: "+"))
+        #expect(result.reusedRecognitionColumns >= 3)
+        let eof = try EarleyParser(grammar: grammar).parseRecovering("begin name",
+            policy: .init(maximumEditCost: 0))
+        #expect(eof.diagnostics.first?.reason == .prematureEndOfInput)
+        #expect(eof.diagnostics.first?.range?.isEmpty == true)
+    }
+
+    @Test func recoveryPrefixReuseDoesNotChangeMinimumEditSearch() throws {
+        // A repair before the first failure must still be considered. The
+        // cache changes recognition work, never the search's candidate space.
+        let parser = EarleyParser(grammar: grammar)
+        let result = try parser.parseRecovering("begin name + end .",
+            insertionCandidates: [";"], policy: .init(maximumEditCost: 2, maximumExploredStates: 500))
+        #expect(result.status == .recovered)
+        #expect(result.recoveryEdits.count == 2)
+        #expect(result.reusedRecognitionColumns > result.exploredStates)
+        #expect(result.parseResult?.isSuccessful == true)
+        #expect(try parser.parse("begin name ; end .").isSuccessful)
+    }
+
     @Test("Deletion and insertion share original-source diagnostic coordinates")
     func mixedRepairsMapSurvivingTokens() throws {
         let source = "begin name + end ."

@@ -47,6 +47,30 @@ extension EarleyParser: GeneralizedParser {
         try recognize(stream: stream, stopAtError: false)
     }
 
+    /// Grammar terminals reachable after a fully consumed prefix. This uses
+    /// native prediction/nullable closure, without recovery or a syntax forest.
+    /// An earlier invalid token yields no suggestions, rather than expectations
+    /// belonging to a different position. The caller supplies tokens up to its
+    /// replacement boundary; text after the caret cannot constrain this query.
+    public func expectedTerminals<S: TokenStream>(after stream: S) throws -> Set<Terminal> {
+        let prefix = try prefixRecognition(after: stream)
+        return prefix.consumed == stream.count ? prefix.expected : []
+    }
+
+    /// Shared chart evidence for completion and failed-parse diagnostics.
+    /// Recovery also uses acceptance without completed-item/forest extraction
+    /// for each candidate; the successful repair gets a real forest once.
+    func prefixRecognition<S: TokenStream>(after stream: S) throws
+        -> (consumed: Int, expected: Set<Terminal>, accepted: Bool, states: [Set<ParseStateItem>]) {
+        var result = (consumed: 0, expected: Set<Terminal>(), accepted: false, states: [Set<ParseStateItem>]())
+        _ = try recognize(stream: stream, stopAtError: true, boundary: { result = ($0, $1, $2, $3) })
+        return result
+    }
+
+    public func expectedTerminals(after source: String) throws -> Set<Terminal> {
+        try expectedTerminals(after: TokenizerStream(source: source, symbols: Set(symbols), keywords: []))
+    }
+
     public func availableSyntax(_ source: String, rules: Set<String>) throws -> ParseForestSnapshot {
         try availableSyntax(stream: TokenizerStream(source: source, symbols: Set(symbols), keywords: []), rules: rules)
     }
@@ -62,7 +86,8 @@ extension EarleyParser: GeneralizedParser {
                                completedRules: rules).portableSnapshot()
     }
 
-    private func recognize<S: TokenStream>(stream: S, stopAtError: Bool) throws -> ParseResult<NodeLabel> {
+    private func recognize<S: TokenStream>(stream: S, stopAtError: Bool,
+        boundary: ((Int, Set<Terminal>, Bool, [Set<ParseStateItem>]) -> Void)? = nil) throws -> ParseResult<NodeLabel> {
 
         let nonTerminalProductions = Dictionary(grouping: grammar.productions, by: {$0.goal})
 
@@ -88,8 +113,6 @@ extension EarleyParser: GeneralizedParser {
 
         var bsrSet = Set<BSR<NodeLabel>>(bsr)
 
-        var currentIndex: String.Index = stream.source.startIndex
-
         for n in 0..<stream.count {
             let lastState = stateCollection.last!
 
@@ -102,7 +125,7 @@ extension EarleyParser: GeneralizedParser {
             // Report a syntax error if no new Earley items could be found.
             guard !newItemSet.isEmpty else {
                 if stopAtError { break }
-                throw errorHandling(lastState: lastState, productions: nonTerminalProductions, input: stream.source, index: currentIndex)
+                throw errorHandling(lastState: lastState, productions: nonTerminalProductions, input: stream.source, index: range.lowerBound)
             }
 
             tokenRanges.append(range)
@@ -112,10 +135,21 @@ extension EarleyParser: GeneralizedParser {
             // Pass the correct current index (n+1 = the index of the new state being built).
             let (state, stateBsr) = processState(productions: nonTerminalProductions, allStates: stateCollection, knownItems: newItemSet, newItems: newItemSet, currentIndex: n + 1)
             stateCollection.append(state)
-            currentIndex = range.upperBound
             bsrSet.formUnion(stateBsr)
 
             Logger.earley.trace("earley items set [\(n+1)]: \(stateCollection[n+1])")
+        }
+
+        if let boundary {
+            boundary(tokenRanges.count, Set(stateCollection.last!.compactMap { item in
+                if case .terminal(let terminal) = item.nextSymbol { return terminal }
+                return nil
+            }), tokenRanges.count == stream.count && stateCollection.last!.contains {
+                $0.production.goal == grammar.start && $0.isCompleted && $0.startTokenIndex == 0
+            }, stateCollection)
+            // Completion is a chart inspection, never an acceptance result.
+            // Do not extract completed items or materialize a forest for it.
+            return ParseResult(isSuccessful: false, bsr: [], sppfGraph: nil)
         }
 
         // When building the parse tree we only need the completed Earley items.

@@ -221,6 +221,27 @@ let result2 = try parser.parse(stream: tokenizerStream)
 Both streams satisfy the same `TokenStream` protocol, so a parser never has to
 know or care which front end produced the tokens it's reading.
 
+### Grammar-context completion
+
+`try parser.expectedTerminals(after: stream)` returns grammar terminals reachable
+after a token prefix. It reuses native prediction and nullable closure without
+recovery, tree extraction, or mutation of an incremental session. A string
+overload uses the same general-purpose tokenizer as `parse(_:)`.
+
+Language providers supply tokens before the word being replaced, then map the
+returned terminals to authored keywords and their existing scoped symbols. An
+earlier invalid token yields an empty set; expectations from before that error
+are not suggestions for the caret. The query is an on-demand prefix recognition,
+not a claim of cached completion or semantic/type checking.
+
+Recovery reuses the original native chart through each retry's exactly matching
+valid token prefix. It resumes the same scanner and closure operations for the
+suffix, keeping candidate order and minimum-edit search unchanged. This cache
+is private to one recovery call; `EarleyRecoveryResult.reusedRecognitionColumns`
+reports its work. A successful repair still receives a normally extracted
+forest. When no repair is available, diagnostics point to the first failing
+token (or EOF for an incomplete prefix) and include native expected terminals.
+
 ### Command-Line Tool (`gtool`)
 
 ```bash
