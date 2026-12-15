@@ -250,6 +250,24 @@ using native scope evidence while retaining ordinary recovery for ambiguous
 or incomplete contexts. Recognition, source mapping and language-specific
 explanations remain separate responsibilities.
 
+### Grammar-anchored continuation around diagnosed islands
+
+`syntaxFragment(stream:at:rule:)` recognizes a complete named rule at an exact
+token boundary. It returns nil for an unfinished section rather than searching
+for a later delimiter. The fragment retains its original source and grammar
+identity. `continueSyntax(stream:past:rules:)` resumes the original grammar
+through a private token view that skips those diagnosed islands, then merges
+their original-source syntax with completed syntax beyond them.
+
+This is tooling continuation, not acceptance or a suggested source edit.
+`originalForest` already uses original token coordinates; do not apply the
+recognition map to it again. `recognitionBoundary` and `recognitionSourceMap`
+describe the filtered recognition view and locate its next failure in original
+source. `recognitionCompleted` concerns only that view. Stale-source,
+wrong-grammar and overlapping fragments are rejected. Shared recovery mapping
+owns skip replay, and the engine namespaces portable node IDs when combining
+views. The consumer supplies language policy and keeps the original diagnostic.
+
 ### Command-Line Tool (`gtool`)
 
 ```bash
