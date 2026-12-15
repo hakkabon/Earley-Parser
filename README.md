@@ -242,6 +242,14 @@ reports its work. A successful repair still receives a normally extracted
 forest. When no repair is available, diagnostics point to the first failing
 token (or EOF for an incomplete prefix) and include native expected terminals.
 
+`parseBoundary(stream:rules:)` also exposes selected authored-rule contexts:
+completed spans in the valid prefix and active requested rules at its final
+column. The result uses original token indices and no forest extraction. A
+language provider can explain a rejected declaration or other known construct
+using native scope evidence while retaining ordinary recovery for ambiguous
+or incomplete contexts. Recognition, source mapping and language-specific
+explanations remain separate responsibilities.
+
 ### Command-Line Tool (`gtool`)
 
 ```bash

@@ -18,6 +18,21 @@ let symbols = [
 ]
 //let keywords: [String] = []
 
+/// Source-token boundary and selected authored-rule evidence, without a tree.
+/// A consumer can explain a failed construct without scanning tokens to infer
+/// its scope or inspecting engine-private Earley items.
+public struct EarleyParseBoundary {
+    public struct RuleContext: Hashable {
+        public let rule: String
+        public let start: Int
+        public let end: Int
+        public let completed: Bool
+    }
+    public let tokenIndex: Int
+    public let expected: Set<Terminal>
+    public let contexts: [RuleContext]
+}
+
 extension EarleyParser: GeneralizedParser {
 
     public typealias Label = NodeLabel
@@ -55,6 +70,24 @@ extension EarleyParser: GeneralizedParser {
     public func expectedTerminals<S: TokenStream>(after stream: S) throws -> Set<Terminal> {
         let prefix = try prefixRecognition(after: stream)
         return prefix.consumed == stream.count ? prefix.expected : []
+    }
+
+    /// Completed requested rules in the valid prefix, plus requested active
+    /// rules at its final column. Token indices refer to the original stream.
+    /// This query neither repairs input nor materializes a syntax forest.
+    public func parseBoundary<S: TokenStream>(stream: S, rules: Set<String>) throws -> EarleyParseBoundary {
+        let prefix = try prefixRecognition(after: stream)
+        var contexts = Set<EarleyParseBoundary.RuleContext>()
+        for (column, items) in prefix.states.enumerated() {
+            for item in items where rules.contains(item.production.goal.name)
+                && (item.isCompleted || column == prefix.consumed) {
+                contexts.insert(.init(rule: item.production.goal.name, start: item.startTokenIndex,
+                    end: column, completed: item.isCompleted))
+            }
+        }
+        return .init(tokenIndex: prefix.consumed, expected: prefix.expected,
+            contexts: contexts.sorted { ($0.start, $0.end, $0.rule, $0.completed ? 1 : 0)
+                < ($1.start, $1.end, $1.rule, $1.completed ? 1 : 0) })
     }
 
     /// Shared chart evidence for completion and failed-parse diagnostics.
