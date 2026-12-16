@@ -7,7 +7,7 @@ import Parser
 /// A complete authored-rule island, positioned in the original token stream.
 /// Construction stays engine-owned: callers cannot invent a synchronization
 /// boundary merely because a token looks like a delimiter.
-public struct EarleySyntaxFragment {
+public struct EarleySyntaxFragment: Sendable, Equatable {
     public let originalTokenRange: Range<Int>
     public let originalForest: ParseForestSnapshot
     fileprivate let source: String
@@ -68,6 +68,32 @@ extension EarleyParser {
     /// Shared recovery mapping owns every original-coordinate conversion.
     public func continueSyntax<S: TokenStream>(stream: S, past fragments: [EarleySyntaxFragment],
                                                rules: Set<String>) throws -> EarleySyntaxContinuation {
+        let prepared = try continuationView(stream: stream, past: fragments)
+        let view = prepared.view
+        let map = prepared.sourceMap
+        let indices = view.indices
+        let prefix = try prefixRecognition(after: view)
+        let boundary = try parseBoundary(stream: view, rules: rules)
+        let recognized = try availableSyntax(stream: view, rules: rules)
+        let forests = [originalCoordinates(recognized, indices: indices, end: stream.count,
+                                          namespace: "continued:")] + fragments.map(\.originalForest)
+        return .init(originalForest: .init(nodes: forests.flatMap(\.nodes).sorted { $0.id < $1.id },
+            edges: forests.flatMap(\.edges).sorted(), roots: forests.flatMap(\.roots).sorted(),
+            ambiguityNodes: forests.flatMap(\.ambiguityNodes).sorted()),
+            recognitionBoundary: boundary, recognitionSourceMap: map, recognitionCompleted: prefix.accepted)
+    }
+
+    /// Grammar expectations in the same proven continuation view, without
+    /// materializing a forest. The caller includes only complete islands that
+    /// precede the query boundary; ordinary prefixes retain the fast path.
+    public func expectedTerminals<S: TokenStream>(after stream: S,
+        past fragments: [EarleySyntaxFragment]) throws -> Set<Terminal> {
+        guard !fragments.isEmpty else { return try expectedTerminals(after: stream) }
+        return try expectedTerminals(after: continuationView(stream: stream, past: fragments).view)
+    }
+
+    private func continuationView<S: TokenStream>(stream: S, past fragments: [EarleySyntaxFragment]) throws
+        -> (view: SyntaxTokenView<S>, sourceMap: ParseRecoverySourceMap) {
         let entries = try stream.terminals()
         let ordered = fragments.sorted { $0.originalTokenRange.lowerBound < $1.originalTokenRange.lowerBound }
         let artifact = incrementalArtifactIdentity
@@ -89,16 +115,9 @@ extension EarleyParser {
         }, endOfInputOffset: stream.source.utf16.count, edits: edits)
         let indices = map.tokens.compactMap(\.originalTokenIndex)
         let view = SyntaxTokenView(base: stream, indices: indices)
-        let prefix = try prefixRecognition(after: view)
-        let boundary = try parseBoundary(stream: view, rules: rules)
-        let recognized = try availableSyntax(stream: view, rules: rules)
-        let forests = [originalCoordinates(recognized, indices: indices, end: stream.count,
-                                          namespace: "continued:")] + fragments.map(\.originalForest)
-        return .init(originalForest: .init(nodes: forests.flatMap(\.nodes).sorted { $0.id < $1.id },
-            edges: forests.flatMap(\.edges).sorted(), roots: forests.flatMap(\.roots).sorted(),
-            ambiguityNodes: forests.flatMap(\.ambiguityNodes).sorted()),
-            recognitionBoundary: boundary, recognitionSourceMap: map, recognitionCompleted: prefix.accepted)
+        return (view, map)
     }
+
 }
 
 /// Portable IDs are opaque. Namespace each view to prevent collisions, while

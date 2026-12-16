@@ -40,6 +40,20 @@ struct EarleySyntaxContinuationTests {
         #expect(throws: (any Error).self) { try parser.parse(stream: input) }
     }
 
+    @Test func completionUsesTheProvenViewAndRejectsStaleEvidence() throws {
+        let parser = EarleyParser(grammar: grammar)
+        let input = stream(source)
+        let island = try #require(try parser.syntaxFragment(stream: input, at: 5, rule: "decls"))
+        #expect(try parser.expectedTerminals(after: input, past: [island])
+            == parser.expectedTerminals(after: stream("head proc begin end ; begin use name end .")))
+        #expect(throws: EarleySyntaxContinuationError.self) {
+            try parser.expectedTerminals(after: stream(source + " extra"), past: [island])
+        }
+        #expect(throws: EarleySyntaxContinuationError.self) {
+            try parser.expectedTerminals(after: input, past: [island, island])
+        }
+    }
+
     @Test func incompleteIslandDoesNotGuessALaterBoundary() throws {
         let parser = EarleyParser(grammar: grammar)
         let input = stream("head proc begin end ; var name ; name begin end .")

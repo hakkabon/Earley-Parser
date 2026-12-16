@@ -356,3 +356,13 @@ must retain that uncertainty and use enclosing grammar evidence before treating
 a scope/signature as closed. Roots do not manufacture unfinished parents. This
 API lets language projections retain real names from completed introductions and
 parameters without a language-owned token recognizer or stale-tree fallback.
+
+### Completion through proven syntax islands
+
+`expectedTerminals(after:past:)` applies the same validated continuation view as
+`continueSyntax`, without constructing a forest. Supply immutable fragments
+from the same source and grammar, wholly within the supplied token prefix.
+Stale, overlapping or out-of-bounds fragments are rejected. The returned
+expectations describe the private recognition view; they do not imply that the
+original source is accepted or propose edits. Consumers retain fragments in
+an analysis snapshot and choose which precede their caret boundary.
