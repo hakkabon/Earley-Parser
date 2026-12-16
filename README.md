@@ -366,3 +366,19 @@ Stale, overlapping or out-of-bounds fragments are rejected. The returned
 expectations describe the private recognition view; they do not imply that the
 original source is accepted or propose edits. Consumers retain fragments in
 an analysis snapshot and choose which precede their caret boundary.
+
+### Directed punctuation proof for an incomplete section
+
+`syntaxInsertion(stream:at:rule:terminal:following:)` tries one selected terminal
+at the rooted grammar's first native failure. Its expected set must admit the
+terminal. If supplied, `following` must be a completed grammar role ending at
+that failure. The final consumed column after insertion must complete the
+entire requested section, including any later declaration the grammar starts
+recognizing. An earlier completed alternative is insufficient.
+
+The result supplies original token and UTF-16 insertion coordinates. It is
+repair evidence, not document acceptance or a repaired semantic forest. The
+caller applies a revision-bound source edit and runs ordinary analysis again.
+There is no delimiter scan, candidate search or incremental-reuse claim on this
+path. This complements complete `syntaxFragment` islands without weakening
+their construction guarantees.

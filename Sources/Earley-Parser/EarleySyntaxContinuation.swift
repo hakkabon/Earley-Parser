@@ -14,6 +14,15 @@ public struct EarleySyntaxFragment: Sendable, Equatable {
     fileprivate let artifact: IncrementalArtifactIdentity
 }
 
+/// A single insertion proven to complete an authored section. This is repair
+/// evidence only: it neither accepts the document nor authorizes a semantic
+/// forest containing invented tokens. All positions refer to original input.
+public struct EarleySyntaxInsertion {
+    public let originalTokenRange: Range<Int>
+    public let tokenIndex: Int
+    public let range: SourceRange
+}
+
 /// Partial tooling syntax, never acceptance of the original document.
 /// The recognition boundary uses the filtered stream; recognitionSourceMap translates it
 /// to original tokens. The forest already uses original token coordinates.
@@ -38,6 +47,21 @@ private struct SyntaxTokenView<Base: TokenStream>: TokenStream {
     }
 }
 
+/// A zero-width synthetic terminal shares the original source coordinate system.
+/// This recognition-only view is never exported as source or semantic syntax.
+private struct SyntaxInsertionView<Base: TokenStream>: TokenStream {
+    let base: Base
+    let index: Int
+    let inserted: Terminal
+    let anchor: String.Index
+    var source: String { base.source }
+    var count: Int { base.count + 1 }
+    func terminal(at position: Int) throws -> (terminal: Terminal, range: Range<String.Index>) {
+        if position == index { return (inserted, anchor..<anchor) }
+        return try base.terminal(at: position < index ? position : position - 1)
+    }
+}
+
 extension EarleyParser {
     /// Recognize one complete rule at an exact token boundary. An unfinished
     /// section is not shortened to its last valid declaration: the final native
@@ -45,10 +69,7 @@ extension EarleyParser {
     public func syntaxFragment<S: TokenStream>(stream: S, at start: Int,
                                                rule: String) throws -> EarleySyntaxFragment? {
         guard start >= 0, start < stream.count,
-              grammar.productions.contains(where: { $0.goal.name == rule }) else { return nil }
-        let parser = EarleyParser(grammar: Grammar(productions: grammar.productions,
-            start: NonTerminal(name: rule), empty: grammar.epsilon,
-            lexicalTokens: grammar.lexicalTokens, generatedNonTerminals: grammar.generatedNonTerminals))
+              let parser = syntaxParser(rule: rule) else { return nil }
         let suffix = SyntaxTokenView(base: stream, indices: Array(start..<stream.count))
         let prefix = try parser.prefixRecognition(after: suffix)
         guard prefix.consumed > 0, prefix.states.last!.contains(where: {
@@ -61,6 +82,42 @@ extension EarleyParser {
             originalForest: originalCoordinates(forest, indices: indices, end: start + prefix.consumed,
                                         namespace: "island:\(start):\(rule):"),
             source: stream.source, artifact: incrementalArtifactIdentity)
+    }
+
+    /// Try exactly one caller-selected insertion at the native first failure.
+    /// The expected set must admit it, and the final consumed column must
+    /// complete the requested root. An optional completed role constrains the
+    /// insertion site using native grammar evidence. An unfinished later declaration rejects
+    /// the proof; no earlier completion or delimiter scan is substituted.
+    public func syntaxInsertion<S: TokenStream>(stream: S, at start: Int,
+        rule: String, terminal: Terminal, following completedRule: String? = nil) throws -> EarleySyntaxInsertion? {
+        guard start >= 0, start < stream.count,
+              let parser = syntaxParser(rule: rule) else { return nil }
+        let suffix = SyntaxTokenView(base: stream, indices: Array(start..<stream.count))
+        let boundary = try parser.parseBoundary(stream: suffix, rules: Set([completedRule].compactMap { $0 }))
+        if let completedRule, !boundary.contexts.contains(where: {
+            $0.rule == completedRule && $0.completed && $0.end == boundary.tokenIndex
+        }) { return nil }
+        guard boundary.expected.contains(terminal) else { return nil }
+        let offset = boundary.tokenIndex < suffix.count
+            ? try suffix.terminal(at: boundary.tokenIndex).range.lowerBound : stream.source.endIndex
+        let repaired = SyntaxInsertionView(base: suffix, index: boundary.tokenIndex,
+            inserted: terminal, anchor: offset)
+        let prefix = try parser.prefixRecognition(after: repaired)
+        guard prefix.consumed > boundary.tokenIndex,
+              prefix.states.last!.contains(where: {
+                  $0.production.goal.name == rule && $0.isCompleted && $0.startTokenIndex == 0
+              }) else { return nil }
+        let location = NSRange(offset..<offset, in: stream.source).location
+        return .init(originalTokenRange: start..<(start + prefix.consumed - 1),
+            tokenIndex: start + boundary.tokenIndex, range: .init(location: location, length: 0))
+    }
+
+    private func syntaxParser(rule: String) -> EarleyParser? {
+        guard grammar.productions.contains(where: { $0.goal.name == rule }) else { return nil }
+        return EarleyParser(grammar: Grammar(productions: grammar.productions,
+            start: NonTerminal(name: rule), empty: grammar.epsilon,
+            lexicalTokens: grammar.lexicalTokens, generatedNonTerminals: grammar.generatedNonTerminals))
     }
 
     /// Continue the original grammar around diagnosed, complete islands. Skips

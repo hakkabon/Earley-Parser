@@ -54,6 +54,25 @@ struct EarleySyntaxContinuationTests {
         }
     }
 
+    @Test func insertionProvesTheWholeSectionAtTheNativeFailure() throws {
+        let parser = EarleyParser(grammar: grammar)
+        let text = "head proc begin end ; var name begin use name end ."
+        let proof = try #require(try parser.syntaxInsertion(stream: stream(text), at: 5,
+            rule: "decls", terminal: Terminal(string: ";"), following: "name"))
+        #expect(proof.tokenIndex == 7)
+        #expect(proof.originalTokenRange == 5..<7)
+        #expect(proof.range.location == (text as NSString).range(of: "begin use").location)
+        #expect(proof.range.length == 0)
+        #expect(try parser.syntaxInsertion(stream: stream(text), at: 5,
+            rule: "decls", terminal: Terminal(string: ";"), following: "body") == nil)
+        #expect(try parser.syntaxInsertion(stream: stream(text), at: 5,
+            rule: "decls", terminal: Terminal(string: ".")) == nil)
+        // A second unfinished declaration must not be truncated to the earlier
+        // completion obtained by the insertion. No scan for the later body.
+        #expect(try parser.syntaxInsertion(stream: stream("head proc begin end ; var name name begin end ."),
+            at: 5, rule: "decls", terminal: Terminal(string: ";")) == nil)
+    }
+
     @Test func incompleteIslandDoesNotGuessALaterBoundary() throws {
         let parser = EarleyParser(grammar: grammar)
         let input = stream("head proc begin end ; var name ; name begin end .")
