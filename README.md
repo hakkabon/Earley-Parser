@@ -382,3 +382,24 @@ caller applies a revision-bound source edit and runs ordinary analysis again.
 There is no delimiter scan, candidate search or incremental-reuse claim on this
 path. This complements complete `syntaxFragment` islands without weakening
 their construction guarantees.
+
+### Recovery probe and chart-item hashing
+
+Recovery now captures the original native chart in the same pass that checks
+whether the input is already accepted. Accepted input still gets the ordinary
+BSR/SPPF result; on failure, recovery reuses that pass's closed chart instead of
+recognizing the original prefix again. Candidate ordering, edit cost, state
+budget, resumption and final source-map/forest construction are unchanged.
+
+Chart items cache the hash of their immutable production when created and carry
+it forward when advancing the dot. Equality still compares the production and
+item coordinates. The cached value is a process-local implementation detail, not a stable
+production identity, serialization format or cross-revision cache. It adds one
+Int per existing chart item and follows that item's lifetime.
+
+`EarleyRecoveryEquivalenceTests` checks exact scripts/budgets against an
+unfiltered full-parse search, including two-edit recovery, rejection, nullable
+and ambiguous grammars and pattern terminals. It also checks direct/advanced
+item hash consistency and the captured chart/accepted forest against ordinary
+native parsing. No Pascal-specific recovery rule or new shared framework is
+introduced by this optimization.

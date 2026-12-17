@@ -15,10 +15,23 @@ struct ParseStateItem {
     let production: Production
     
     /// The index of the next symbol to be parsed
-    let productionPosition: Int
+    private(set) var productionPosition: Int
     
     /// The index of the first token parsed in this partial parse
     let startTokenIndex: Int
+
+    // Items are hashed repeatedly in scanner/closure sets. The production is
+    // immutable, so compute its process-local hash once and carry it forward
+    // when advancing the dot. Equality still checks the full production;
+    // this cached hash is neither an identity nor persisted checkpoint data.
+    private let productionHash: Int
+
+    init(production: Production, productionPosition: Int, startTokenIndex: Int) {
+        self.production = production
+        self.productionPosition = productionPosition
+        self.startTokenIndex = startTokenIndex
+        self.productionHash = production.hashValue
+    }
 }
 
 extension ParseStateItem {
@@ -38,11 +51,9 @@ extension ParseStateItem {
         guard !isCompleted else {
             return self
         }
-        return ParseStateItem(
-            production: production,
-            productionPosition: productionPosition + 1,
-            startTokenIndex: startTokenIndex
-        )
+        var result = self
+        result.productionPosition += 1
+        return result
     }
     
     /// The symbol immediately to the right of the dot, or `nil` when the item
@@ -80,7 +91,7 @@ extension ParseStateItem: Equatable {
 extension ParseStateItem: Hashable {
     
     public func hash(into hasher: inout Hasher) {
-        hasher.combine(production)
+        hasher.combine(productionHash)
         hasher.combine(productionPosition)
         hasher.combine(startTokenIndex)
     }

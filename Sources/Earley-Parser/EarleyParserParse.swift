@@ -100,6 +100,18 @@ extension EarleyParser: GeneralizedParser {
         return result
     }
 
+    /// Recovery needs both the ordinary accepted result and the original
+    /// chart on failure. Capture them in one native pass instead of parsing
+    /// unsuccessfully and then recognizing the identical prefix again.
+    func recoveryProbe<S: TokenStream>(stream: S) throws -> (result: ParseResult<NodeLabel>?,
+        prefix: (consumed: Int, expected: Set<Terminal>, accepted: Bool, states: [Set<ParseStateItem>])) {
+        var prefix = (consumed: 0, expected: Set<Terminal>(), accepted: false, states: [Set<ParseStateItem>]())
+        let result = try recognize(stream: stream, stopAtError: true, boundary: {
+            prefix = ($0, $1, $2, $3)
+        }, materializeResult: true)
+        return (result.isSuccessful ? result : nil, prefix)
+    }
+
     public func expectedTerminals(after source: String) throws -> Set<Terminal> {
         try expectedTerminals(after: TokenizerStream(source: source, symbols: Set(symbols), keywords: []))
     }
@@ -120,7 +132,8 @@ extension EarleyParser: GeneralizedParser {
     }
 
     private func recognize<S: TokenStream>(stream: S, stopAtError: Bool,
-        boundary: ((Int, Set<Terminal>, Bool, [Set<ParseStateItem>]) -> Void)? = nil) throws -> ParseResult<NodeLabel> {
+        boundary: ((Int, Set<Terminal>, Bool, [Set<ParseStateItem>]) -> Void)? = nil,
+        materializeResult: Bool = false) throws -> ParseResult<NodeLabel> {
 
         let nonTerminalProductions = Dictionary(grouping: grammar.productions, by: {$0.goal})
 
@@ -182,7 +195,11 @@ extension EarleyParser: GeneralizedParser {
             }, stateCollection)
             // Completion is a chart inspection, never an acceptance result.
             // Do not extract completed items or materialize a forest for it.
-            return ParseResult(isSuccessful: false, bsr: [], sppfGraph: nil)
+            if !materializeResult || tokenRanges.count != stream.count || !stateCollection.last!.contains(where: {
+                $0.production.goal == grammar.start && $0.isCompleted && $0.startTokenIndex == 0
+            }) {
+                return ParseResult(isSuccessful: false, bsr: [], sppfGraph: nil)
+            }
         }
 
         // When building the parse tree we only need the completed Earley items.

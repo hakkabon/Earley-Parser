@@ -96,7 +96,8 @@ public extension EarleyParser {
             return IncrementalParsing.SourceRange(location: range.location, length: range.length)
         }
 
-        if let accepted = try? parse(stream: stream), accepted.isSuccessful {
+        let probe = try recoveryProbe(stream: stream)
+        if let accepted = probe.result {
             return .init(
                 status: .accepted, parseResult: accepted, diagnostics: [],
                 recoveryEdits: [], exploredStates: 1, reachedSearchLimit: false,
@@ -108,7 +109,7 @@ public extension EarleyParser {
         let candidates = insertionCandidates ?? grammar.terminals
             .filter { !$0.isEmpty }
             .sorted { $0.description < $1.description }
-        let prefix = try prefixRecognition(after: stream)
+        let prefix = probe.prefix
         let productions = Dictionary(grouping: grammar.productions, by: \.goal)
         var reusedColumns = 0
         let recognize: ([Terminal]) -> Bool = { terminals in
