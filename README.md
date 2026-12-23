@@ -15,6 +15,12 @@ Pascal both consume this engine-owned runtime.
 
 See [Native generalized reuse](Documentation/NativeGeneralizedReuse.md).
 
+`EarleyForestInspection` provides immutable, forest-derived display rows for
+native cold and incremental results. It preserves the portable forest and keeps
+BSR-entry, forest-node and display-event counts separate. These rows describe
+forest structure, not a chronological Earley execution trace; see
+[forest inspection](Documentation/NativeGeneralizedReuse.md#forest-inspection).
+
 A Swift implementation of the Earley parsing algorithm with full support for ambiguous grammars, nullable productions, and left/right recursion. The parser produces a **Shared Packed Parse Forest (SPPF)** that compactly represents all possible parse trees for an input string, including all derivations for ambiguous grammars.
 
 Release 0.2.1 owns an executable, evidence-checked Earley forest workload. Run

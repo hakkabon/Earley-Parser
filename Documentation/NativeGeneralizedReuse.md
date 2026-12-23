@@ -35,3 +35,34 @@ The current safe reuse frontier is a contiguous prefix. Facts beyond the first
 changed token are invalidated even when later token identities converge,
 because Earley item origins and forest extents are positional. Reusing shifted
 suffix graphs requires an explicit extent-relocation proof and is not claimed.
+
+## Forest inspection
+
+`EarleyForestInspection` projects an existing native `ParseResult<NodeLabel>` or
+`EarleyIncrementalParseResult` for display. It exports the SPPF once and retains
+only the portable `ParseForestSnapshot` and immutable, Sendable values. A snapshot
+initializer also accepts an already-exported forest. No initializer parses input,
+changes a session, or constructs a second graph or cache.
+
+Rows preserve forest-node order and extents. Their familiar `predict`, `scan` and
+`complete` action names classify symbol, token and intermediate/packed nodes;
+they are **not chronological predictor/scanner/completer events**. An acceptance
+row follows a present forest and uses the caller's active start symbol. A nil
+forest has no node or acceptance rows, including when acceptance was supplied
+independently. An empty but present accepted forest still gets an acceptance row.
+
+Incremental inspection prepends a display-only `reuse` marker with ID `-1` and
+cursor `reusedChartColumnCount - 1`. The initial column is included in this count.
+Node-row IDs remain their array indices; the marker changes neither the forest
+nor native BSR entries. Native incremental evidence remains on the execution
+result and is not reconstructed from display rows.
+
+`bsrEntryCount`, `forestNodeCount` and `displayEventCount` have distinct units.
+`acceptedTokenCount` is the supplied whole-input token count on acceptance and
+zero on rejection, not a consumed-prefix measurement. Token extents remain token
+coordinates; source mapping is the consumer's separate responsibility.
+
+Release tests cover fixed display rows and label fallbacks, native rejection,
+nullable and ambiguous forests, a non-PL/0 start symbol, nil versus empty forests,
+retained chart columns and reset. All **93 release tests** pass. This extraction
+leaves parsing, recovery and cache invalidation behavior unchanged.
